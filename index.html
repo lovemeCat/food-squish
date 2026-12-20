@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<title>食物捏捏乐</title>
+<style>*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;overflow:hidden}
+body{display:grid;place-items:center;background:#c5a487;font-family:system-ui,"Microsoft YaHei",sans-serif}
+.stage{position:relative;width:min(100vw,45dvh);height:min(100dvh,222.222vw);overflow:hidden;box-shadow:0 12px 45px #51351d44;background:#d9b493;touch-action:none;user-select:none}
+canvas{display:block;width:100%;height:100%;outline:none;touch-action:none}
+.hit{position:absolute;border:0;background:transparent;cursor:pointer;border-radius:30px;padding:0}
+.hit:focus-visible,canvas:focus-visible{outline:2px solid #17675f;outline-offset:-3px}
+.gallery{left:1%;top:16%;width:16%;height:8%}.vibration{left:72%;top:16%;width:17%;height:8%}
+.reset{left:5%;top:87%;width:33%;height:8%}.next{left:40%;top:87%;width:45%;height:8%}
+.sound{left:86%;top:94%;width:12%;height:6%}.favorite{left:64%;top:6%;width:10%;height:8%}.more{left:75%;top:6%;width:14%;height:8%}
+#notice{position:absolute;top:33%;left:50%;transform:translateX(-50%);background:#30271edb;color:white;padding:8px 15px;border-radius:20px;font-size:13px;white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .18s}
+#overlay{position:absolute;inset:0;background:#30231977;display:grid;place-items:center;padding:5%;touch-action:pan-y}
+#overlay[hidden]{display:none}
+.panel{width:100%;max-height:85%;overflow:auto;background:#f8eddf;border-radius:22px;padding:18px;color:#392a20;box-shadow:0 8px 30px #34221455}
+header{display:flex;align-items:center;justify-content:space-between}h2{font-size:20px;margin:0}header button{font-size:25px;border:0;background:transparent;color:inherit;cursor:pointer}
+#panelBody{margin-top:14px;display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
+#panelBody button{border:0;background:#fff8ed;color:#473525;border-radius:12px;padding:6px;cursor:pointer;font:inherit;font-size:12px}
+#panelBody img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;display:block;margin-bottom:4px}
+#panelBody .wide{grid-column:1/-1;padding:12px;text-align:left}
+</style>
+</head>
+<body>
+<main class="stage" aria-label="食物捏捏乐">
+<canvas id="scene" width="576" height="1280" aria-label="拖动或按住食物进行捏压" tabindex="0"></canvas>
+<button class="hit gallery" id="gallery" aria-label="图鉴"></button>
+<button class="hit vibration" id="vibration" aria-label="开关震动"></button>
+<button class="hit reset" id="reset" aria-label="重捏"></button>
+<button class="hit next" id="next" aria-label="下一个"></button>
+<button class="hit sound" id="sound" aria-label="开关声音"></button>
+<button class="hit favorite" id="favorite" aria-label="收藏"></button>
+<button class="hit more" id="more" aria-label="更多"></button>
+<span id="notice" role="status"></span>
+<div id="overlay" hidden>
+<section class="panel" role="dialog" aria-modal="true" aria-labelledby="panelTitle">
+<header><h2 id="panelTitle">食物图鉴</h2><button id="close" aria-label="关闭">×</button></header>
+<div id="panelBody"></div>
+</section>
+</div>
+</main>
+<script>const ASSETS={"0-pressed":"assets/0-pressed.webp","0-start":"assets/0-start.webp","1-pressed":"assets/1-pressed.webp","1-start":"assets/1-start.webp","10-pressed":"assets/10-pressed.webp","10-start":"assets/10-start.webp","11-pressed":"assets/11-pressed.webp","11-start":"assets/11-start.webp","2-pressed":"assets/2-pressed.webp","2-start":"assets/2-start.webp","3-pressed":"assets/3-pressed.webp","3-start":"assets/3-start.webp","4-pressed":"assets/4-pressed.webp","4-start":"assets/4-start.webp","5-pressed":"assets/5-pressed.webp","5-start":"assets/5-start.webp","6-pressed":"assets/6-pressed.webp","6-start":"assets/6-start.webp","7-pressed":"assets/7-pressed.webp","7-start":"assets/7-start.webp","8-pressed":"assets/8-pressed.webp","8-start":"assets/8-start.webp","9-pressed":"assets/9-pressed.webp","9-start":"assets/9-start.webp"};</script>
+<script>const names=['流心咸鸭蛋','海盐薄巧','黄油菠萝包','爆浆荷包蛋','开心果巧克力圈','流沙蛋黄酥','牛乳棒','纯牛奶','红豆年糕','椰奶小方','牛奶豆腐','白玉团子'];
+const canvas=document.querySelector('#scene'),ctx=canvas.getContext('2d');
+const $=id=>document.getElementById(id);
+const W=288,H=310,Y=380;
+const scratch=document.createElement('canvas');scratch.width=W;scratch.height=H;
+const sc=scratch.getContext('2d',{willReadFrequently:true});
+const result=sc.createImageData(W,H);
+const pictures=[];let index=0,progress=0,pressure=0,point={x:144,y:155},down=false,active=-1,ready=false;
+let sound=true,vibrate=true,audio=null,lastSound=0,noticeTimer,overlayMode='';
+let favorites=new Set();try{favorites=new Set(JSON.parse(localStorage.getItem('food-favorites')||'[]'))}catch{}
+function toast(s){$('notice').textContent=s;$('notice').style.opacity=1;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>$('notice').style.opacity=0,1300)}
+function loadImage(src){return new Promise((resolve,reject)=>{const im=new Image();im.onload=()=>resolve(im);im.onerror=reject;im.src=src})}
+async function init(){
+ for(let i=0;i<names.length;i++){
+  const pair=await Promise.all([loadImage(ASSETS[i+'-start']),loadImage(ASSETS[i+'-pressed'])]);
+  const data=pair.map(im=>{sc.clearRect(0,0,W,H);sc.drawImage(im,0,Y,576,620,0,0,W,H);return sc.getImageData(0,0,W,H).data});
+  pictures.push({pair,data});
+  if(i===0){ready=true;render()}
+ }
+}
+function render(){
+ if(!ready)return;
+ const {pair,data}=pictures[index];
+ ctx.drawImage(pair[progress>.8?1:0],0,0,576,1280);
+ if(progress<.002&&pressure<.002)return;
+ const a=data[0],b=data[1],out=result.data;
+ const mix=Math.min(1,progress), strength=pressure*12;
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+   const dx=x-point.x,dy=y-point.y;
+   const influence=strength*Math.exp(-(dx*dx+dy*dy)/2200);
+   const sx=Math.max(0,Math.min(W-1,Math.round(x+dx*influence/33)));
+   const sy=Math.max(0,Math.min(H-1,Math.round(y+dy*influence/33)));
+   const k=(sy*W+sx)*4,j=(y*W+x)*4;
+   const edge=Math.min(1,x/8,(W-1-x)/8,y/8,(H-1-y)/8);
+   const m=mix*Math.max(0,edge);
+   out[j]=a[k]*(1-m)+b[k]*m;out[j+1]=a[k+1]*(1-m)+b[k+1]*m;out[j+2]=a[k+2]*(1-m)+b[k+2]*m;out[j+3]=255;
+ }
+ sc.putImageData(result,0,0);ctx.drawImage(scratch,0,Y,576,620);
+}
+let last=0,lastBuzz=0;
+function tick(t){
+ const dt=Math.min(40,t-last||16);last=t;
+ const prev=pressure;pressure+=((down?1:0)-pressure)*Math.min(1,dt/85);
+ if(down){progress=Math.min(1,progress+dt/1250);if(vibrate&&navigator.vibrate&&t-lastBuzz>110){navigator.vibrate(18);lastBuzz=t}}
+ if(down||pressure>.003||prev>.003)render();
+ requestAnimationFrame(tick);
+}
+function locate(e){const r=canvas.getBoundingClientRect();point={x:(e.clientX-r.left)/r.width*W,y:((e.clientY-r.top)/r.height*1280-Y)/2};}
+function buzz(){if(vibrate&&navigator.vibrate)navigator.vibrate(12)}
+function tone(){
+ if(!sound)return;
+ try{
+  const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;
+  audio=audio||new AC();if(audio.state==='suspended')audio.resume();
+  const now=audio.currentTime;if(now-lastSound<.09)return;lastSound=now;
+  const osc=audio.createOscillator(),gain=audio.createGain();
+  osc.type='sine';osc.frequency.setValueAtTime(310+index*9,now);osc.frequency.exponentialRampToValueAtTime(90,now+.12);
+  gain.gain.setValueAtTime(.065,now);gain.gain.exponentialRampToValueAtTime(.001,now+.14);
+  osc.connect(gain);gain.connect(audio.destination);osc.start(now);osc.stop(now+.15);
+ }catch{}
+}
+canvas.addEventListener('pointerdown',e=>{
+ const r=canvas.getBoundingClientRect(),y=(e.clientY-r.top)/r.height*1280;
+ if(y<365||y>1005||!ready)return;
+ e.preventDefault();active=e.pointerId;down=true;locate(e);canvas.setPointerCapture(e.pointerId);buzz();tone();
+});
+canvas.addEventListener('pointermove',e=>{if(down&&e.pointerId===active){locate(e);tone()}});
+function release(e){if(e.pointerId===active){down=false;active=-1;if(vibrate&&navigator.vibrate)navigator.vibrate(0)}}
+canvas.addEventListener('pointerup',release);canvas.addEventListener('pointercancel',release);canvas.addEventListener('lostpointercapture',release);
+canvas.addEventListener('keydown',e=>{if(e.code==='Space'||e.code==='Enter'){e.preventDefault();down=true;point={x:144,y:155};tone()}});
+canvas.addEventListener('keyup',e=>{if(e.code==='Space'||e.code==='Enter')down=false});
+canvas.addEventListener('blur',()=>down=false);
+function select(i){if(i>=pictures.length)return;index=i;progress=pressure=0;down=false;active=-1;hidePanel();render()}
+$('reset').onclick=()=>{progress=pressure=0;down=false;render();buzz();tone()};
+$('next').onclick=()=>select((index+1)%pictures.length);
+$('sound').onclick=()=>{sound=!sound;toast(sound?'声音已开启':'声音已关闭');if(sound)tone()};
+$('vibration').onclick=()=>{vibrate=!vibrate;toast(vibrate?'震动已开启':'震动已关闭');buzz()};
+function hidePanel(){$('overlay').hidden=true;overlayMode=''}
+function panel(title,mode){overlayMode=mode;$('panelTitle').textContent=title;$('panelBody').replaceChildren();$('overlay').hidden=false}
+function gallery(){
+ panel('食物图鉴','gallery');
+ names.forEach((n,i)=>{
+  const b=document.createElement('button'),im=document.createElement('img');im.src=ASSETS[i+'-start'];im.alt='';b.append(im,document.createTextNode(n));b.onclick=()=>select(i);$('panelBody').append(b);
+ });
+}
+$('gallery').onclick=gallery;
+$('close').onclick=hidePanel;
+$('overlay').addEventListener('click',e=>{if(e.target===$('overlay'))hidePanel()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')hidePanel()});
+$('favorite').onclick=()=>{
+ if(favorites.has(index)){favorites.delete(index);toast('已取消收藏')}else{favorites.add(index);toast('已收藏 '+names[index])}
+ try{localStorage.setItem('food-favorites',JSON.stringify([...favorites]))}catch{}
+};
+$('more').onclick=()=>{
+ panel('更多','more');
+ const b=document.createElement('button');b.className='wide';b.textContent='查看收藏';
+ b.onclick=()=>{panel('我的收藏','favorites');if(!favorites.size){$('panelBody').textContent='还没有收藏的食物';return}
+ [...favorites].forEach(i=>{const el=document.createElement('button');el.textContent=names[i];el.onclick=()=>select(i);$('panelBody').append(el)})};
+ $('panelBody').append(b);
+};
+init().catch(()=>toast('素材加载失败'));
+requestAnimationFrame(tick);
+</script>
+</body></html>
